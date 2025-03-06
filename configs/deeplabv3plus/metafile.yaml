@@ -520,7 +520,7 @@ Models:
     URL: https://arxiv.org/abs/1802.02611
   Code: https://github.com/open-mmlab/mmsegmentation/blob/v0.17.0/mmseg/models/decode_heads/sep_aspp_head.py#L30
   Framework: PyTorch
-- Name: deeplabv3plus_r50-d8_4xb4-160k_ade20k-512x512
+- Name: deeplabv3plus_r50-d8_4xb4-40k_ade20k-512x512
   In Collection: DeepLabV3+
   Results:
     Task: Semantic Segmentation
@@ -528,7 +528,7 @@ Models:
     Metrics:
       mIoU: 43.95
       mIoU(ms+flip): 44.93
-  Config: configs/deeplabv3plus/deeplabv3plus_r50-d8_4xb4-160k_ade20k-512x512.py
+  Config: configs/deeplabv3plus/deeplabv3plus_r50-d8_4xb4-40k_ade20k-512x512.py
   Metadata:
     Training Data: ADE20K
     Batch Size: 16

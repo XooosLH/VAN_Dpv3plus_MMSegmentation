@@ -38,7 +38,7 @@ log_items = [
 # should not include metric.
 other_info_keys = ["mAcc"]
 # The output markdown file's name.
-markdown_file ='markdowns/lr_in_trans.json.md'
+markdown_file = 'markdowns/lr_in_trans.json.md'
 # The output json file's name. (optional)
 json_file = 'jsons/trans_in_cnn.json'
 ```

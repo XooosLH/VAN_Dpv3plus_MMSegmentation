@@ -488,6 +488,17 @@ def hsidrive_palette():
             [255, 166, 0], [0, 204, 204]]
 
 
+def crack_classes():
+    """IVD class names for external use"""
+    return [
+        'background', 'crack'
+    ]
+
+
+def crack_palette():
+    return [[0, 0, 0], [128, 0, 0]]
+
+
 dataset_aliases = {
     'cityscapes': ['cityscapes'],
     'ade': ['ade', 'ade20k'],
@@ -510,7 +521,7 @@ dataset_aliases = {
     'hsidrive': [
         'hsidrive', 'HSIDrive', 'HSI-Drive', 'hsidrive20', 'HSIDrive20',
         'HSI-Drive20'
-    ]
+    ], 'crack': ['crack']
 }
 
 
