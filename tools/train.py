@@ -9,7 +9,7 @@ from mmengine.logging import print_log
 from mmengine.runner import Runner
 
 from mmseg.registry import RUNNERS
-
+from mmseg.registry import DATASETS
 
 def parse_args():
     parser = argparse.ArgumentParser(description='Train a segmentor')
@@ -95,7 +95,23 @@ def main():
         # build customized runner from the registry
         # if 'runner_type' is set in the cfg
         runner = RUNNERS.build(cfg)
+    # ---- 打印训练集信息 ----
+    train_dataset = runner.train_dataloader.dataset
+    print(f"训练集实际加载样本数: {len(train_dataset)}")
+    for i in range(10):  # 打印前10个样本
+        data_info = train_dataset.get_data_info(i)
+        img_path = data_info['img_path']
+        ann_path = data_info.get('ann_path', '无标注')
+        print(f"训练样本 {i}: 图片={img_path}, 标注={ann_path}")
 
+    # ---- 打印验证集信息 ----
+    val_dataset = runner.val_dataloader.dataset
+    print(f"\n验证集实际加载样本数: {len(val_dataset)}")
+    for i in range(10):  # 打印前10个样本
+        data_info = val_dataset.get_data_info(i)
+        img_path = data_info['img_path']
+        ann_path = data_info.get('ann_path', '无标注')
+        print(f"验证样本 {i}: 图片={img_path}, 标注={ann_path}")
     # start training
     runner.train()
 

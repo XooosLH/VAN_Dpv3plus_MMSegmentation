@@ -1,0 +1,268 @@
+# Copyright (c) OpenMMLab. All rights reserved.
+import torch
+import torch.nn as nn
+from mmcv.cnn import ConvModule, DepthwiseSeparableConvModule
+
+from mmseg.registry import MODELS
+from ..utils import resize
+from .decode_head import BaseDecodeHead
+
+
+class StripPooling(nn.Module):
+    """Strip Pooling模块，输出通道与其他分支一致"""
+
+    def __init__(self, in_channels, out_channels, pool_size=(1, 20)):
+        super().__init__()
+        self.pool_h = nn.AdaptiveAvgPool2d(pool_size[0])  # 垂直条池化
+        self.pool_w = nn.AdaptiveAvgPool2d(pool_size[1])  # 水平条池化
+
+        # 通道调整卷积
+        self.conv = ConvModule(
+            in_channels,
+            out_channels,
+            kernel_size=1,
+            norm_cfg=dict(type='BN', requires_grad=True),  # 根据实际需求添加norm和act
+            act_cfg=dict(type='GELU')
+        )
+
+    def forward(self, x):
+        _, _, h, w = x.size()
+        # 垂直条池化分支
+        x_h = self.pool_h(x)
+        x_h = resize(x_h, size=(h, w), mode='bilinear', align_corners=False)
+
+        # 水平条池化分支
+        x_w = self.pool_w(x)
+        x_w = resize(x_w, size=(h, w), mode='bilinear', align_corners=False)
+
+        # 合并并调整通道
+        out = x_h + x_w
+        out = self.conv(out)  # 输出通道数与其他分支一致
+        return out
+
+
+class DenseASPPModule(nn.ModuleList):
+    """DenseASPP Module with dense connections.
+
+    Args:
+        dilations (tuple[int]): Dilation rate of each layer.
+        in_channels (int): Input channels.
+        channels (int): Channels after modules, before conv_seg.
+        conv_cfg (dict|None): Config of conv layers.
+        norm_cfg (dict|None): Config of norm layers.
+        act_cfg (dict): Config of activation layers.
+    """
+
+    def __init__(self, dilations, in_channels, channels, conv_cfg, norm_cfg, act_cfg):
+        super().__init__()
+        self.dilations = dilations
+        self.in_channels = in_channels
+        self.channels = channels
+        self.conv_cfg = conv_cfg
+        self.norm_cfg = norm_cfg
+        self.act_cfg = act_cfg
+
+        for i, dilation in enumerate(dilations):
+            in_channels_i = in_channels + i * channels
+            kernel_size = 1 if dilation == 1 else 3
+            padding = 0 if dilation == 1 else dilation
+            self.append(
+                ConvModule(
+                    in_channels_i,
+                    channels,
+                    kernel_size,
+                    dilation=dilation,
+                    padding=padding,
+                    conv_cfg=conv_cfg,
+                    norm_cfg=norm_cfg,
+                    act_cfg=act_cfg))
+
+    def forward(self, x):
+        dense_outputs = []
+        for i, module in enumerate(self):
+            if i == 0:
+                input = x
+            else:
+                input = torch.cat([x] + dense_outputs[:i], dim=1)
+            out = module(input)
+            dense_outputs.append(out)
+        aspp_outs = torch.cat(dense_outputs, dim=1)
+        return aspp_outs
+
+
+class DenseDepthwiseSeparableASPPModule(DenseASPPModule):
+    """DenseASPP Module with depthwise separable convolutions."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        # Replace ConvModule with DepthwiseSeparableConvModule
+        for i, dilation in enumerate(self.dilations):
+            in_channels_i = self.in_channels + i * self.channels
+            kernel_size = 1 if dilation == 1 else 3
+            padding = 0 if dilation == 1 else dilation
+            self[i] = DepthwiseSeparableConvModule(
+                in_channels_i,
+                self.channels,
+                kernel_size,
+                dilation=dilation,
+                padding=padding,
+                norm_cfg=self.norm_cfg,
+                act_cfg=self.act_cfg)
+
+
+@MODELS.register_module()
+class DenseASPPHeadWithStripPooling(BaseDecodeHead):
+    """改进后的DenseASPPHead，使用Strip Pooling替换原池化分支"""
+
+    def __init__(self, dilations=(1, 6, 12, 18), **kwargs):
+        super().__init__(**kwargs)
+        self.dilations = dilations
+
+        # 替换原image_pool为Strip Pooling
+        self.strip_pool = StripPooling(
+            in_channels=self.in_channels,
+            out_channels=self.channels  # 确保输出通道数与其他分支一致
+        )
+
+        self.aspp_modules = DenseASPPModule(
+            dilations=self.dilations,
+            in_channels=self.in_channels,
+            channels=self.channels,
+            conv_cfg=self.conv_cfg,
+            norm_cfg=self.norm_cfg,
+            act_cfg=self.act_cfg
+        )
+
+        self.bottleneck = ConvModule(
+            (len(dilations) + 1) * self.channels,  # 包含Strip Pooling分支
+            self.channels,
+            kernel_size=3,
+            padding=1,
+            conv_cfg=self.conv_cfg,
+            norm_cfg=self.norm_cfg,
+            act_cfg=self.act_cfg
+        )
+
+    def _forward_feature(self, inputs):
+        x = self._transform_inputs(inputs)
+
+        # Strip Pooling分支
+        strip_out = resize(
+            self.strip_pool(x),
+            size=x.size()[2:],
+            mode='bilinear',
+            align_corners=self.align_corners
+        )
+
+        # DenseASPP分支
+        aspp_out = self.aspp_modules(x)
+
+        # 合并所有分支
+        fused = torch.cat([strip_out, aspp_out], dim=1)
+        feats = self.bottleneck(fused)
+        return feats
+
+    def forward(self, inputs):
+        output = self._forward_feature(inputs)
+        output = self.cls_seg(output)
+        return output
+
+
+@MODELS.register_module()
+class DenseDepthwiseSeparableASPPHeadWithStripPooling(BaseDecodeHead):
+    def __init__(self, c1_in_channels, c1_channels, dilations=(1, 6, 12, 18), **kwargs):
+        super().__init__(**kwargs)
+        self.dilations = dilations
+        self.c1_in_channels = c1_in_channels
+        self.c1_channels = c1_channels
+
+        # 替换原image_pool为Strip Pooling
+        self.strip_pool = StripPooling(
+            in_channels=self.in_channels,
+            out_channels=self.channels  # 输出通道与其他分支对齐
+        )
+
+        # 使用深度可分离卷积的DenseASPP模块
+        self.aspp_modules = DenseDepthwiseSeparableASPPModule(
+            dilations=self.dilations,
+            in_channels=self.in_channels,
+            channels=self.channels,
+            conv_cfg=self.conv_cfg,
+            norm_cfg=self.norm_cfg,
+            act_cfg=self.act_cfg
+        )
+
+        # Bottleneck和后续逻辑保持不变
+        self.bottleneck = ConvModule(
+            (len(dilations) + 1) * self.channels,  # Strip Pooling分支占1个通道
+            self.channels,
+            kernel_size=3,
+            padding=1,
+            conv_cfg=self.conv_cfg,
+            norm_cfg=self.norm_cfg,
+            act_cfg=self.act_cfg
+        )
+
+        if c1_in_channels > 0:
+            self.c1_bottleneck = ConvModule(
+                c1_in_channels,
+                c1_channels,
+                1,
+                conv_cfg=self.conv_cfg,
+                norm_cfg=self.norm_cfg,
+                act_cfg=self.act_cfg
+            )
+        else:
+            self.c1_bottleneck = None
+
+        self.sep_bottleneck = nn.Sequential(
+            DepthwiseSeparableConvModule(
+                self.channels + c1_channels,
+                self.channels,
+                3,
+                padding=1,
+                norm_cfg=self.norm_cfg,
+                act_cfg=self.act_cfg
+            ),
+            DepthwiseSeparableConvModule(
+                self.channels,
+                self.channels,
+                3,
+                padding=1,
+                norm_cfg=self.norm_cfg,
+                act_cfg=self.act_cfg
+            )
+        )
+
+    def forward(self, inputs):
+        x = self._transform_inputs(inputs)
+
+        # Strip Pooling分支
+        strip_out = resize(
+            self.strip_pool(x),
+            size=x.size()[2:],
+            mode='bilinear',
+            align_corners=self.align_corners
+        )
+
+        # DenseASPP分支
+        aspp_out = self.aspp_modules(x)
+
+        # 合并所有分支
+        fused = torch.cat([strip_out, aspp_out], dim=1)
+        output = self.bottleneck(fused)
+
+        # 后续逻辑与原代码一致
+        if self.c1_bottleneck is not None:
+            c1_output = self.c1_bottleneck(inputs[0])
+            output = resize(
+                input=output,
+                size=c1_output.shape[2:],
+                mode='bilinear',
+                align_corners=self.align_corners
+            )
+            output = torch.cat([output, c1_output], dim=1)
+            output = self.sep_bottleneck(output)
+
+        output = self.cls_seg(output)
+        return output

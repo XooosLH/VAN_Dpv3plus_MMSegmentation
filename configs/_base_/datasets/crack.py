@@ -19,12 +19,12 @@ img_size = (512, 512)  # 训练时裁剪的大小
 train_pipeline = [
     dict(type='LoadImageFromFile'),
     dict(type='LoadAnnotations'),
-    dict(
-        type='RandomResize',
-        scale=(512, 512),  # 确保图片缩放到 512x512
-        ratio_range=(0.5, 2.0),  # 图像缩放范围为 0.5 到 2 倍
-        keep_ratio=True),
-    dict(type='RandomCrop', crop_size=(512, 512), cat_max_ratio=0.95),
+    # dict(
+    #     type='RandomResize',
+    #     scale=(512, 512),  # 确保图片缩放到 512x512
+    #     ratio_range=(0.5, 2.0),  # 图像缩放范围为 0.5 到 2 倍
+    #     keep_ratio=True),
+    # dict(type='RandomCrop', crop_size=(512, 512), cat_max_ratio=0.95),
     dict(type='RandomFlip', prob=0.5),
     dict(type='PhotoMetricDistortion'),# 光学上使用一些方法扭曲当前图像和其标注图像的数据增广流程
     dict(type='PackSegInputs'),
@@ -48,7 +48,7 @@ train_pipeline = [
 #
 test_pipeline = [
     dict(type='LoadImageFromFile'),  # 第1个流程，从文件路径里加载图像
-    dict(type='Resize', scale=(512, 512), keep_ratio=False),
+    # dict(type='Resize', scale=(512, 512), keep_ratio=False),
     dict(type='LoadAnnotations'),  # 加载数据集提供的语义分割标注
     dict(type='PackSegInputs')# 打包用于语义分割的输入数据
 ]

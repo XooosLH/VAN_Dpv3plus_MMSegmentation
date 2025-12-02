@@ -1,7 +1,7 @@
 # Copyright (c) OpenMMLab. All rights reserved.
 from .ann_head import ANNHead
 from .apc_head import APCHead
-from .aspp_head import ASPPHead, ASPPModule
+from .aspp_head import ASPPHead   #, ASPPModule
 from .cc_head import CCHead
 from .da_head import DAHead
 from .ddr_head import DDRHead
@@ -39,6 +39,8 @@ from .dense_strip_aspp_head_dws import DepthwiseSeparableDenseStripASPPHead
 from .dense_strip_aspp_head import DenseStripASPPHead
 from .depthwise_separable_dense_aspp_head import DepthwiseSeparableDenseASPPHead, DenseASPPModule, DepthwiseSeparableDenseASPPHeadWithPSA
 from .strip_pooling import StripPooling
+from .newDenseStrip import DenseASPPHeadWithStripPooling, DenseDepthwiseSeparableASPPHeadWithStripPooling
+# from .newDenseStrip import DenseASPPHead, DenseDepthwiseSeparableASPPHead
 __all__ = [
     'FCNHead', 'PSPHead', 'ASPPHead', 'PSAHead', 'NLHead', 'GCHead', 'CCHead',
     'UPerHead', 'DepthwiseSeparableASPPHead', 'ANNHead', 'DAHead', 'OCRHead',
@@ -48,7 +50,7 @@ __all__ = [
     'SegformerHead', 'ISAHead', 'STDCHead', 'IterativeDecodeHead',
     'KernelUpdateHead', 'KernelUpdator', 'MaskFormerHead', 'Mask2FormerHead',
     'LightHamHead', 'PIDHead', 'DDRHead', 'VPDDepthHead', 'SideAdapterCLIPHead',
-    'DepthwiseSeparableDenseStripASPPHead', 'DenseStripASPPHead', 'ASPPModule',
-    'DepthwiseSeparableDenseASPPHead', 'DenseASPPModule',
+    'DepthwiseSeparableDenseStripASPPHead', 'DenseStripASPPHead', # 'ASPPModule',
+    'DepthwiseSeparableDenseASPPHead', 'DenseASPPModule', 'DenseDepthwiseSeparableASPPHeadWithStripPooling', 'DenseASPPHeadWithStripPooling',
     'StripPooling', 'DepthwiseSeparableDenseASPPHeadWithPSA'
 ]

@@ -1,0 +1,227 @@
+# Copyright (c) OpenMMLab. All rights reserved.
+import torch
+import torch.nn as nn
+from mmcv.cnn import ConvModule, DepthwiseSeparableConvModule
+
+from mmseg.registry import MODELS
+from ..utils import resize
+from .decode_head import BaseDecodeHead
+
+class DenseASPPModule(nn.ModuleList):
+    """DenseASPP Module with dense connections.
+
+    Args:
+        dilations (tuple[int]): Dilation rate of each layer.
+        in_channels (int): Input channels.
+        channels (int): Channels after modules, before conv_seg.
+        conv_cfg (dict|None): Config of conv layers.
+        norm_cfg (dict|None): Config of norm layers.
+        act_cfg (dict): Config of activation layers.
+    """
+
+    def __init__(self, dilations, in_channels, channels, conv_cfg, norm_cfg, act_cfg):
+        super().__init__()
+        self.dilations = dilations
+        self.in_channels = in_channels
+        self.channels = channels
+        self.conv_cfg = conv_cfg
+        self.norm_cfg = norm_cfg
+        self.act_cfg = act_cfg
+
+        for i, dilation in enumerate(dilations):
+            in_channels_i = in_channels + i * channels
+            kernel_size = 1 if dilation == 1 else 3
+            padding = 0 if dilation == 1 else dilation
+            self.append(
+                ConvModule(
+                    in_channels_i,
+                    channels,
+                    kernel_size,
+                    dilation=dilation,
+                    padding=padding,
+                    conv_cfg=conv_cfg,
+                    norm_cfg=norm_cfg,
+                    act_cfg=act_cfg))
+
+    def forward(self, x):
+        dense_outputs = []
+        for i, module in enumerate(self):
+            if i == 0:
+                input = x
+            else:
+                input = torch.cat([x] + dense_outputs[:i], dim=1)
+            out = module(input)
+            dense_outputs.append(out)
+        aspp_outs = torch.cat(dense_outputs, dim=1)
+        return aspp_outs
+
+class DenseDepthwiseSeparableASPPModule(DenseASPPModule):
+    """DenseASPP Module with depthwise separable convolutions."""
+
+    def __init__(self, ​**kwargs):
+        super().__init__(**kwargs)
+        # Replace ConvModule with DepthwiseSeparableConvModule
+        for i, dilation in enumerate(self.dilations):
+            in_channels_i = self.in_channels + i * self.channels
+            kernel_size = 1 if dilation == 1 else 3
+            padding = 0 if dilation == 1 else dilation
+            self[i] = DepthwiseSeparableConvModule(
+                in_channels_i,
+                self.channels,
+                kernel_size,
+                dilation=dilation,
+                padding=padding,
+                norm_cfg=self.norm_cfg,
+                act_cfg=self.act_cfg)
+
+@MODELS.register_module()
+class DenseASPPHead(BaseDecodeHead):
+    """DenseASPPHead with dense connections in ASPP module.
+
+    Args:
+        dilations (tuple[int]): Dilation rates for DenseASPP module.
+            Default: (1, 6, 12, 18).
+    """
+
+    def __init__(self, dilations=(1, 6, 12, 18), ​**kwargs):
+        super().__init__(**kwargs)
+        assert isinstance(dilations, (list, tuple))
+        self.dilations = dilations
+        self.image_pool = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),
+            ConvModule(
+                self.in_channels,
+                self.channels,
+                1,
+                conv_cfg=self.conv_cfg,
+                norm_cfg=self.norm_cfg,
+                act_cfg=self.act_cfg))
+        self.aspp_modules = DenseASPPModule(
+            dilations=self.dilations,
+            in_channels=self.in_channels,
+            channels=self.channels,
+            conv_cfg=self.conv_cfg,
+            norm_cfg=self.norm_cfg,
+            act_cfg=self.act_cfg)
+        self.bottleneck = ConvModule(
+            (len(dilations) + 1) * self.channels,
+            self.channels,
+            3,
+            padding=1,
+            conv_cfg=self.conv_cfg,
+            norm_cfg=self.norm_cfg,
+            act_cfg=self.act_cfg)
+
+    def _forward_feature(self, inputs):
+        x = self._transform_inputs(inputs)
+        aspp_outs = [
+            resize(
+                self.image_pool(x),
+                size=x.size()[2:],
+                mode='bilinear',
+                align_corners=self.align_corners)
+        ]
+        aspp_outs.append(self.aspp_modules(x))
+        aspp_outs = torch.cat(aspp_outs, dim=1)
+        feats = self.bottleneck(aspp_outs)
+        return feats
+
+    def forward(self, inputs):
+        output = self._forward_feature(inputs)
+        output = self.cls_seg(output)
+        return output
+
+@MODELS.register_module()
+class DenseDepthwiseSeparableASPPHead(BaseDecodeHead):
+    """Encoder-Decoder with DenseASPP and depthwise separable convolutions.
+
+    Args:
+        c1_in_channels (int): The input channels of c1 decoder. If is 0,
+            no decoder will be used.
+        c1_channels (int): The intermediate channels of c1 decoder.
+        dilations (tuple[int]): Dilation rates for DenseASPP module.
+    """
+
+    def __init__(self, c1_in_channels, c1_channels, dilations=(1, 6, 12, 18), ​**kwargs):
+        super().__init__(**kwargs)
+        assert isinstance(dilations, (list, tuple))
+        self.dilations = dilations
+        self.c1_in_channels = c1_in_channels
+        self.c1_channels = c1_channels
+
+        self.image_pool = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),
+            ConvModule(
+                self.in_channels,
+                self.channels,
+                1,
+                conv_cfg=self.conv_cfg,
+                norm_cfg=self.norm_cfg,
+                act_cfg=self.act_cfg))
+        self.aspp_modules = DenseDepthwiseSeparableASPPModule(
+            dilations=self.dilations,
+            in_channels=self.in_channels,
+            channels=self.channels,
+            conv_cfg=self.conv_cfg,
+            norm_cfg=self.norm_cfg,
+            act_cfg=self.act_cfg)
+        self.bottleneck = ConvModule(
+            (len(dilations) + 1) * self.channels,
+            self.channels,
+            3,
+            padding=1,
+            conv_cfg=self.conv_cfg,
+            norm_cfg=self.norm_cfg,
+            act_cfg=self.act_cfg)
+
+        if c1_in_channels > 0:
+            self.c1_bottleneck = ConvModule(
+                c1_in_channels,
+                c1_channels,
+                1,
+                conv_cfg=self.conv_cfg,
+                norm_cfg=self.norm_cfg,
+                act_cfg=self.act_cfg)
+        else:
+            self.c1_bottleneck = None
+
+        self.sep_bottleneck = nn.Sequential(
+            DepthwiseSeparableConvModule(
+                self.channels + c1_channels,
+                self.channels,
+                3,
+                padding=1,
+                norm_cfg=self.norm_cfg,
+                act_cfg=self.act_cfg),
+            DepthwiseSeparableConvModule(
+                self.channels,
+                self.channels,
+                3,
+                padding=1,
+                norm_cfg=self.norm_cfg,
+                act_cfg=self.act_cfg))
+
+    def forward(self, inputs):
+        x = self._transform_inputs(inputs)
+        aspp_outs = [
+            resize(
+                self.image_pool(x),
+                size=x.size()[2:],
+                mode='bilinear',
+                align_corners=self.align_corners)
+        ]
+        aspp_outs.append(self.aspp_modules(x))
+        aspp_outs = torch.cat(aspp_outs, dim=1)
+        output = self.bottleneck(aspp_outs)
+
+        if self.c1_bottleneck is not None:
+            c1_output = self.c1_bottleneck(inputs[0])
+            output = resize(
+                input=output,
+                size=c1_output.shape[2:],
+                mode='bilinear',
+                align_corners=self.align_corners)
+            output = torch.cat([output, c1_output], dim=1)
+        output = self.sep_bottleneck(output)
+        output = self.cls_seg(output)
+        return output

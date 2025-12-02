@@ -1,5 +1,5 @@
 # model settings
-norm_cfg = dict(type='SyncBN', requires_grad=True)
+norm_cfg = dict(type='BN', requires_grad=True)
 data_preprocessor = dict(
     type='SegDataPreProcessor',
     mean=[123.675, 116.28, 103.53],
@@ -26,8 +26,8 @@ model = dict(
         type='ASPPHead',
         in_channels=2048,
         in_index=3,
-        channels=512,
-        dilations=(1, 12, 24, 36),
+        channels=256,
+        dilations=(1, 6, 12, 18),
         dropout_ratio=0.1,
         num_classes=19,
         norm_cfg=norm_cfg,
